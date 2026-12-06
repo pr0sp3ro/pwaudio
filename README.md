@@ -1,74 +1,88 @@
 # pwaudio
 
-Terminal audio control for PipeWire, written in Rust. Manage devices, application volume, mute, default devices, stream targets and audio card profiles.
+A keyboard-driven audio mixer for PipeWire that runs in the terminal. Change device and per-application volume, pick the default output, move streams between devices, switch card profiles, and keep noisy apps permanently muted.
 
-Requires Linux, PipeWire, WirePlumber, `pw-dump`, `wpctl` and `pw-metadata`. Building requires Rust 1.88 or newer.
+![pwaudio panel](docs/screenshot.png)
 
 ## Installation
+
+Requires Linux with PipeWire and WirePlumber (`pw-dump`, `wpctl` and `pw-metadata` on `PATH`). Building needs Rust 1.88+.
 
 ```sh
 cargo install pwaudio --locked
 ```
 
-Manual installation from source:
+Then run `pwaudio`. Make sure `~/.cargo/bin` is on your `PATH`.
 
-```sh
-git clone https://github.com/pr0sp3ro/pwaudio.git
-cd pwaudio
-cargo install --path . --locked
-```
+## What you can do
 
-Add `~/.cargo/bin` to your `PATH`, then run `pwaudio`.
+- **Switch to headphones.** Select the headset in *Output devices* and press `d` to make it the default.
+- **Turn music down during a call.** Select Spotify in *Applications* and press `h` a few times.
+- **Send a video to the TV.** Select the player, press `t` and choose the HDMI output. Only that app moves.
+- **Fix a headset with no microphone.** Select the headset and press `p` to switch its card profile, for example to a duplex profile.
+- **Silence an app for good.** Select it and press `M`. It stays muted after restarts and in new windows, see [Persistent mute](#persistent-mute).
+- **Control one tab or call.** Press `Enter` on an application to see its individual streams and adjust or route them separately.
 
-## Controls
+## Keys
 
 | Key | Action |
 | --- | --- |
-| `j/k`, up/down | Select a row |
-| `h/l`, left/right | Adjust volume by 5 percentage points, within 0-100% |
-| `m` | Mute/unmute the selected device or application |
-| `M` | Toggle persistent playback mute for an application |
-| `d` | Set the default output or input device |
-| `Tab`, `Shift+Tab` | Switch sections |
-| `Enter` | Open details or confirm a choice |
-| `t` | Choose a target device |
-| `T` | In details, choose a target for all application streams |
-| `p` | Choose an audio card profile, affecting the entire card |
-| `Esc` | Go back or cancel |
-| `r` | Reload audio state and configuration |
-| `q` | Quit the panel |
+| `j` `k` / arrows | Select a row |
+| `h` `l` / arrows | Volume down / up by 5% |
+| `m` | Mute or unmute |
+| `M` | Toggle persistent mute for an application |
+| `d` | Make the selected device the default |
+| `t` | Route to another device |
+| `T` | In details, route all of the application's streams |
+| `p` | Choose a card profile, affects the whole card |
+| `Tab` / `Shift+Tab` | Next / previous section |
+| `Enter` | Open details or confirm |
+| `Esc` | Back or cancel |
+| `r` | Reload |
+| `q` | Quit |
 
-Applications are grouped by process binary, falling back to application name. Recording streams appear separately. Group controls affect all current streams. Details allow individual stream control. `MIXED` indicates different volume or mute values. Volume adjustments start from the group's highest volume and set a common value. New streams keep WirePlumber's volume and routing policy.
+Applications are grouped by process binary, or by name when the binary is unknown. Recording streams are listed separately and marked `RECORDING`. `MIXED` means the streams in a group have different volume or mute state. Changing the volume of a group starts from its loudest stream and sets all streams to the same level.
 
 ## Persistent mute
 
-`M` saves an exact, case-sensitive rule in `~/.config/pwaudio/config.toml`, or `$XDG_CONFIG_HOME/pwaudio/config.toml`:
+`M` saves a rule to `~/.config/pwaudio/config.toml` (or `$XDG_CONFIG_HOME/pwaudio/config.toml`). You can also edit the file by hand:
 
 ```toml
-[[applications]]
-match = "application.name"
-value = "Firefox"
-muted = true
-
 [[applications]]
 match = "application.process.binary"
 value = "discord"
 muted = true
+
+[[applications]]
+match = "application.name"
+value = "Zoom"
+muted = true
 ```
 
-Rules apply to playback, including new streams and restarted applications. They do not mute microphone capture. `m` cannot override an active rule. Disable it with `M` first, then use `m` to unmute. Saved rules remain visible when an application is inactive.
+- **Scope.** Rules match exactly and are case-sensitive. They mute playback only, never the microphone.
+- **Overriding.** `m` cannot unmute an app with an active rule. Press `M` to remove the rule first.
+- **Inactive apps.** Saved rules stay visible as `inactive`, so they can be removed while the app is closed.
+- **Edits.** Changes to the file are picked up within half a second. An invalid file keeps the last valid rules and shows an error.
+- **Timing.** A stream is muted right after it appears, so the first fraction of a second may still be audible.
 
-To enforce rules after closing the panel and after logging in, install the user service from the source checkout:
+Rules are applied only while pwaudio is running. To apply them all the time, run the daemon as a systemd user service:
 
 ```sh
 mkdir -p ~/.config/systemd/user
-cp contrib/pwaudio.service ~/.config/systemd/user/
+curl -o ~/.config/systemd/user/pwaudio.service \
+    https://raw.githubusercontent.com/pr0sp3ro/pwaudio/main/contrib/pwaudio.service
 systemctl --user daemon-reload
 systemctl --user enable --now pwaudio.service
 ```
 
-The service expects `~/.cargo/bin/pwaudio`. If installed elsewhere, change `ExecStart` before enabling it. Alternatively, run `pwaudio daemon` under your session's process supervisor. Without the daemon, rules are enforced only while the panel is open. The panel shows whether the daemon is running.
+The service runs `~/.cargo/bin/pwaudio daemon`, so change `ExecStart` if the binary lives elsewhere. The panel title shows whether the daemon is active. Logs are available with `journalctl --user -u pwaudio`.
 
-Configuration changes are detected within 500 ms. Invalid updates keep the last valid rules and report an error. View daemon diagnostics with `journalctl --user -u pwaudio.service`.
+## Notes
 
-Mute is applied after a stream is detected, so a short initial sound is possible. Stream routing requires WirePlumber to allow moving streams and may be restricted by an application. The panel shows actual connections. Changing the default device follows WirePlumber policy and does not explicitly reroute every existing stream.
+- Routing depends on WirePlumber allowing streams to move, and some applications pin their own output. The panel always shows the actual connections.
+- Changing the default device follows WirePlumber policy and does not move every existing stream.
+- New streams keep the volume and routing WirePlumber gives them.
+
+## License
+
+[MIT](LICENSE)
